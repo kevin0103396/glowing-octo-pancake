@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+LOVE 字符雨 - 更稠密、无蓝色版本
+"""
+
+import os
+import sys
+import time
+import random
+import signal
+from colorama import init, Fore, Style
+
+# 初始化 colorama（支持 Windows）
+init()
+
+# ============================= 配置 =============================
+CHARS = ['L', 'O', 'V', 'E']                                    # 字符集
+# 移除蓝色，使用紫色系渐变（从深紫到亮紫）
+COLORS = [Fore.MAGENTA, Fore.LIGHTMAGENTA_EX, Fore.LIGHTMAGENTA_EX]
+DEFAULT_HEIGHT = 20                                             # 备用高度
+DROP_CHANCE = 0.5                                               # 生成新雨滴概率提高（更稠密）
+MIN_SPEED = 0.02                                                # 更快的下落速度
+MAX_SPEED = 0.08                                                # 更快的下落速度
+# =================================================================
+
+
+class Column:
+    """一列独立的字符雨"""
+    def __init__(self, col_idx: int):
+        self.col = col_idx
+        self.reset()
+
+    def reset(self):
+        """从顶部重新开始一波雨"""
+        self.head = 0                      # 当前雨滴头部行
+        self.chars = []                    # 这一波的字符序列
+        self.speed = random.uniform(MIN_SPEED, MAX_SPEED)
+        self.last_move = time.time()
+        self.generate_wave()               # 生成一波字符
+
+    def generate_wave(self):
+        """增加单波字符数量（更稠密）"""
+        length = random.randint(5, 14)     # 每列雨滴更长
+        self.chars = [random.choice(CHARS) for _ in range(length)]
+
+    def update(self, height: int) -> bool:
+        """返回 False 表示这波雨已结束"""
+        now = time.time()
+        if now - self.last_move >= self.speed:
+            self.head += 1
+            self.last_move = now
+
+            # 这波雨完全离开屏幕 → 重新开始
+            if self.head >= height + len(self.chars):
+                self.reset()
+                return False
+        return True
+
+    def draw(self, frame: list, height: int):
+        """在 frame 上绘制本列的雨滴 + 拖尾"""
+        for i, char in enumerate(self.chars):
+            row = self.head - i
+            if row < 0:
+                continue
+            if row >= height:
+                break
+
+            # 主字符（最亮）
+            if i == 0:
+                color = self.get_color(row, height)
+                frame[row][self.col] = f"{Style.BRIGHT}{color}{char}{Style.RESET_ALL}"
+            else:
+                # 拖尾：越靠后越暗
+                dim = Style.DIM if i > 3 else ''  # 拖尾亮度调整，更柔和
+                color = self.get_color(row, height)
+                frame[row][self.col] = f"{dim}{color}{char}{Style.RESET_ALL}"
+
+    def get_color(self, row: int, height: int) -> str:
+        """根据行号在颜色列表中插值渐变（无蓝色）"""
+        if height <= 1:
+            return COLORS[0]
+        t = row / (height - 1)
+        idx = int(t * (len(COLORS) - 1))
+        return COLORS[min(idx, len(COLORS) - 1)]
+
+
+class LoveRain:
+    def __init__(self):
+        self.columns = []
+        self.width = 80
+        self.height = DEFAULT_HEIGHT
+        self.frame = []
+
+        # 隐藏光标
+        sys.stdout.write("\033[?25l")
+        sys.stdout.flush()
+
+        # Ctrl+C 优雅退出
+        signal.signal(signal.SIGINT, self._exit)
+
+    def _exit(self, sig, frame):
+        self.cleanup()
+        print(f"\n{Style.RESET_ALL}LOVE 雨停了～")
+        sys.exit(0)
+
+    def cleanup(self):
+        sys.stdout.write("\033[?25h")  # 显示光标
+        sys.stdout.write("\033[H\033[J")  # 清屏
+        sys.stdout.flush()
+
+    def get_size(self):
+        try:
+            w, h = os.get_terminal_size()
+            return w, h
+        except:
+            return 80, DEFAULT_HEIGHT
+
+    def init(self):
+        self.width, self.height = self.get_size()
+        self.columns = [Column(i) for i in range(self.width)]
+        self.frame = [[' '] * self.width for _ in range(self.height)]
+
+    def render(self):
+        # 清空 frame
+        for row in self.frame:
+            row[:] = [' '] * self.width
+
+        # 每列独立更新 + 绘制
+        for col in self.columns:
+            col.update(self.height)
+            col.draw(self.frame, self.height)
+
+        # 随机触发新雨滴（更高概率生成，更稠密）
+        for col in self.columns:
+            if col.head >= self.height + len(col.chars) and random.random() < DROP_CHANCE:
+                col.reset()
+
+        # ANSI 定位输出（零闪烁）
+        lines = [f"\033[{r+1};1H{''.join(row)}" for r, row in enumerate(self.frame)]
+        sys.stdout.write(''.join(lines))
+        sys.stdout.flush()
+
+    def run(self):
+        self.init()
+        try:
+            while True:
+                start = time.time()
+
+                # 检测终端大小变化
+                w, h = self.get_size()
+                if w != self.width or h != self.height:
+                    self.width, self.height = w, h
+                    self.init()
+
+                self.render()
+
+                # 控制帧率（更快刷新）
+                elapsed = time.time() - start
+                time.sleep(max(0, 0.015 - elapsed))
+
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.cleanup()
+
+
+# ============================= 启动 =============================
+if __name__ == "__main__":
+    LoveRain().run()
